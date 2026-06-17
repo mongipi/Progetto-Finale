@@ -8,6 +8,7 @@ from travel_agent_api.tools.flights_finder import flights_finder
 from travel_agent_api.tools.hotels_finder import hotels_finder
 from travel_agent_api.tools.chain_historical_expert import chain_historical_expert
 from travel_agent_api.tools.chain_travel_plan import chain_travel_plan
+from travel_agent_api.tools.typical_dishes import typical_dishes
 
 
 response_schemas = [
@@ -56,6 +57,7 @@ class Agent:
             flights_finder,
             hotels_finder,
             chain_travel_plan,
+            typical_dishes,
         ]
         self.agent_executor = create_react_agent(self.model, self.tools)
 

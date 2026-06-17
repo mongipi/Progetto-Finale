@@ -1,87 +1,203 @@
-# Travel Agent API
+# README - Modifiche e Miglioramenti Implementati
 
-Agent che pianifica viaggi, risponde in italiano.
+## Panoramica
 
-## Avvio
-
-```bash
-# Front-end Laravel (cartella separata)
-cd wa/aulab/progetto-finale/web_TravelAgent/web_TravelAgent/
-php artisan serve
-npm run dev
-
-# API
-poetry run uvicorn travel_agent_api.main:app --reload --port 8080
-```
+Durante questa attività sono stati introdotti diversi miglioramenti all'applicazione, con particolare attenzione alla gestione degli output strutturati, alla localizzazione in lingua italiana dei prompt e delle descrizioni, e all'aggiunta di un nuovo tool basato su architettura RAG (Retrieval-Augmented Generation) per la ricerca dei piatti tipici di una destinazione.
 
 ---
 
-## Output strutturato: `ResponseSchema` + `StructuredOutputParser`
+# 1. Introduzione di StructuredOutputParser
 
-### Cosa è stato cambiato
+È stato adottato `StructuredOutputParser` per standardizzare e rendere più robusta la gestione degli output generati dai modelli LLM.
 
-Tutti i tool e il servizio agente usano `ResponseSchema` e `StructuredOutputParser`
-da `langchain_classic.output_parsers`.
+## Vantaggi principali
 
-| File | Modifica                                                                   |
-|---|----------------------------------------------------------------------------|
-| `chain_historical_expert` | `prompt \| model \| StructuredOutputParser`                                |
-| `chain_travel_plan` | `prompt \| model \| StructuredOutputParser`                                |
-| `flights_finder` | SerpApi → LLM → `StructuredOutputParser`                                   |
-| `hotels_finder` | SerpApi → LLM → `StructuredOutputParser`                                   |
-| `agent_service` | `format_instructions` auto-generate + parsing interno del messaggio finale |
+### Definizione dichiarativa degli output
 
-Per `flights_finder` e `hotels_finder` l'LLM non genera il contenuto ma **analizza e
-struttura** il dizionario grezzo restituito da SerpApi, estraendo solo i campi rilevanti.
+I campi attesi vengono definiti tramite `ResponseSchema`, specificando:
 
-In `agent_service` il parsing è **trasparente per il frontend**: `run()` restituisce
-ancora una lista di messaggi; il parser lavora internamente sull'ultimo messaggio e
-riassembla il contenuto in markdown pulito.
+* nome del campo;
+* descrizione in linguaggio naturale.
 
----
-
-### Come funziona `StructuredOutputParser`
-
-1. Si definiscono i campi attesi con `ResponseSchema` (nome + descrizione in linguaggio naturale).
-2. Il parser genera automaticamente `format_instructions` da iniettare nel prompt.
-3. Il modello restituisce un markdown code block JSON; il parser lo decodifica in un `dict`.
-4. Il parsing è esplicito in due passi separati:
+Esempio concettuale:
 
 ```python
-response_schemas = [
-    ResponseSchema(name="answer", description="Risposta dettagliata con emoji."),
-    ResponseSchema(name="key_facts", description="Da 3 a 5 fatti chiave, uno per riga."),
-]
-output_parser = StructuredOutputParser.from_response_schemas(response_schemas)
-format_instructions = output_parser.get_format_instructions()
-
-chain = prompt | model
-response = chain.invoke({"input": "...", "format_instructions": format_instructions})
-result = output_parser.parse(response.content)
-# result → {"answer": "...", "key_facts": "- Fatto 1\n- Fatto 2\n..."}
+ResponseSchema(
+    name="price",
+    description="Prezzo del volo espresso nella valuta locale"
+)
 ```
 
+Questo approccio rende il formato di risposta esplicito e facilmente manutenibile.
+
+### Generazione automatica delle istruzioni di formato
+
+Le `format_instructions` vengono generate automaticamente dal parser e iniettate nel prompt come variabile dedicata.
+
+Vantaggi:
+
+* maggiore leggibilità del prompt;
+* minore rischio di errori nel formato di output;
+* maggiore consistenza tra i diversi tool.
+
+### Parsing separato dalla generazione
+
+Il processo è stato reso più trasparente suddividendolo in due fasi distinte:
+
+```python
+response = chain.invoke(...)
+result = output_parser.parse(response.content)
+```
+
+In questo modo:
+
+* la generazione del contenuto rimane indipendente;
+* il parsing può essere gestito e debuggato separatamente;
+* gli errori risultano più semplici da identificare.
+
+### Utilizzo nei tool flights_finder e hotels_finder
+
+Per i tool:
+
+* `flights_finder`
+* `hotels_finder`
+
+il modello non genera contenuto libero, ma analizza e filtra il dizionario restituito da SerpApi, estraendo esclusivamente le informazioni rilevanti.
+
+
+Questo approccio riduce il rumore informativo e migliora l'affidabilità delle risposte.
+
 ---
 
-### Regola fondamentale sui valori dei `ResponseSchema`
+# 2. Localizzazione in lingua italiana
 
-`StructuredOutputParser` gestisce solo **valori stringa semplici**. Le descrizioni
-devono sempre chiedere testo o markdown — mai JSON annidato.
+È stata effettuata una traduzione completa dei principali elementi testuali utilizzati dall'applicazione.
 
-| Descrizione | Risultato |
-|---|---|
-| ✓ `"Riepilogo in markdown degli hotel..."` | stringa markdown valida |
-| ✓ `"Da 3 a 5 fatti, uno per riga"` | stringa multiriga valida |
-| ✗ `"Array JSON con oggetti {nome, prezzo}"` | JSON annidato → parsing fallisce |
-| ✗ `"Oggetto JSON con campi andata/ritorno"` | JSON annidato → parsing fallisce |
+## Traduzione delle descrizioni dei campi
 
-Per strutture annidate complesse usare `PydanticOutputParser` o `with_structured_output()`.
+Tutti i:
+
+```python
+Field(description="...")
+```
+
+sono stati tradotti in italiano.
+
+Obiettivi:
+
+* migliorare la comprensione dei dati generati;
+* rendere coerente la documentazione interna;
+* uniformare l'esperienza utente.
+
+## Traduzione dei system prompt
+
+Sono stati tradotti in italiano i prompt di sistema delle seguenti chain:
+
+### chain_historical_expert
+
+Prompt adattato per fornire risposte storiche in italiano mantenendo il comportamento originale.
+
+### chain_travel_plan
+
+Prompt tradotto per generare piani di viaggio completamente in italiano.
+
+Benefici:
+
+* maggiore coerenza linguistica;
+* migliore qualità delle risposte per utenti italiani;
+* riduzione delle risposte miste italiano/inglese.
 
 ---
 
+# 3. Nuovo Tool: typical_dishes
 
-## Variabili d'ambiente
+È stato introdotto il nuovo tool `typical_dishes`, progettato per recuperare e generare informazioni sui piatti tipici di una città utilizzando una pipeline RAG completa.
 
-Copia `.env.example` in `.env` e imposta:
-- `OPENAI_API_KEY` — usata da tutti i chain LangChain/ChatOpenAI
-- `SERPAPI_API_KEY` — usata da `flights_finder` e `hotels_finder` via SerpApi
+## Architettura implementata
+
+### 1. Recupero documenti
+
+I contenuti vengono recuperati direttamente dalla Wikipedia REST API tramite `requests`.
+
+
+### 2. Chunking dei documenti
+
+I testi recuperati vengono suddivisi tramite:
+
+```python
+RecursiveCharacterTextSplitter
+```
+
+Questo permette di:
+
+* gestire documenti lunghi;
+* migliorare la qualità della ricerca semantica;
+* ottimizzare il contesto inviato al modello.
+
+### 3. Embedding
+
+Per la vettorizzazione dei contenuti viene utilizzato:
+
+```python
+OpenAIEmbeddings
+```
+
+con modello:
+
+```text
+text-embedding-3-small
+```
+
+### 4. Vector Store
+
+I documenti vettorizzati vengono salvati in un database vettoriale in memoria basato su:
+
+```python
+Chroma
+```
+
+È stata inoltre implementata una cache per evitare re-indicizzazioni della stessa città.
+
+Vantaggi:
+
+* riduzione dei tempi di risposta;
+* minore utilizzo delle API;
+* migliore scalabilità.
+
+### 5. Similarity Search
+
+La ricerca semantica viene effettuata con:
+
+```python
+k = 8
+```
+
+ovvero recuperando gli 8 chunk più rilevanti per la richiesta dell'utente.
+
+### 6. Generazione strutturata
+
+Le informazioni recuperate vengono elaborate dal modello e restituite tramite:
+
+```python
+PydanticOutputParser
+```
+
+garantendo:
+
+* validazione automatica dei dati;
+* struttura consistente delle risposte;
+* maggiore affidabilità nell'integrazione con il resto dell'applicazione.
+
+---
+
+# Risultato Finale
+
+Le modifiche introdotte hanno consentito di:
+
+* standardizzare la gestione degli output tramite `StructuredOutputParser`;
+* migliorare la leggibilità e la manutenibilità del codice;
+* localizzare completamente l'applicazione in italiano;
+* ottimizzare l'estrazione di dati da SerpApi per voli e hotel;
+* introdurre un nuovo tool RAG avanzato (`typical_dishes`) con retrieval semantico, caching e output strutturato.
+
+L'insieme di questi interventi ha migliorato robustezza, qualità delle risposte, esperienza utente e facilità di manutenzione del progetto.
