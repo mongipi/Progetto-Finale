@@ -2,73 +2,76 @@
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_classic.output_parsers import ResponseSchema, StructuredOutputParser
 from pydantic import BaseModel, Field
 from typing import Optional
-from langchain_core.output_parsers import PydanticOutputParser
 
 
 class TravelPlanInput(BaseModel):
-    start_date: str = Field(description="The start date of the trip (YYYY-MM-DD) e.g. 2024-12-13.")
-    end_date: str = Field(description="The end date of the trip (YYYY-MM-DD) e.g. 2024-12-19.")
-    destination: str = Field(description="The destination of the trip.")
-    adults: Optional[int] = Field(1, description="The number of adults. Defaults to 1.")
-    children: Optional[int] = Field(0, description="The number of children. Defaults to 0.")
-    travel_style: str = Field(description="The style of travel. e.g. adventure, relax, culture, backpacking, luxury, family-friendly.")
-    budget: Optional[int] = Field(description="The total budget for the trip.")
-    activities: str = Field(description="The preferred activities. e.g. culture, nature, food, shopping.")
-    food_restriction: str = Field(description="Any food restrictions. e.g. vegetarian, gluten-free.")
+    start_date: str = Field(description="Data di inizio del viaggio (YYYY-MM-DD) es. 2024-12-13.")
+    end_date: str = Field(description="Data di fine del viaggio (YYYY-MM-DD) es. 2024-12-19.")
+    destination: str = Field(description="Destinazione del viaggio.")
+    adults: Optional[int] = Field(1, description="Numero di adulti. Default 1.")
+    children: Optional[int] = Field(0, description="Numero di bambini. Default 0.")
+    travel_style: str = Field(description="Stile di viaggio. Es. avventura, relax, cultura, zaino in spalla, lusso, famiglia.")
+    budget: Optional[int] = Field(description="Budget totale per il viaggio in EUR.")
+    activities: str = Field(description="Attività preferite. Es. cultura, natura, gastronomia, shopping.")
+    food_restriction: str = Field(description="Restrizioni alimentari. Es. vegetariano, senza glutine.")
 
 
 class TravelPlanInputSchema(BaseModel):
     params: TravelPlanInput
 
 
-class TravelDayOutput(BaseModel):
-    morning: str = Field(description="The activities for the morning.")
-    afternoon: str = Field(description="The activities for the afternoon.")
-    evening: str = Field(description="The activities for the evening.")
+response_schemas = [
+    ResponseSchema(
+        name="travel_plan",
+        description=(
+            "Piano di viaggio in markdown giorno per giorno. "
+            "Per ogni giorno indica le attività di mattina, pomeriggio e sera con emoji."
+        ),
+    ),
+]
 
-
-class TravelPlanOutput(BaseModel):
-    travel_plan: list[TravelDayOutput]
+output_parser = StructuredOutputParser.from_response_schemas(response_schemas)
 
 
 @tool(args_schema=TravelPlanInputSchema)
-def chain_travel_plan(params: TravelPlanInput) -> TravelPlanOutput:
+def chain_travel_plan(params: TravelPlanInput) -> dict:
     """
-    Generates a comprehensive travel plan based on user input parameters.
+    Genera un piano di viaggio completo in base ai parametri forniti dall'utente.
 
     Parameters:
-        params (TravelPlanInput): The input parameters for the travel plan
-        including dates, destination, number of travelers, travel style, budget,
-        preferred activities, and any food restrictions.
+        params (TravelPlanInput): Parametri del viaggio: date, destinazione, numero
+        di viaggiatori, stile, budget, attività preferite e restrizioni alimentari.
 
     Returns:
-        TravelPlanOutput: The generated travel plan content.
+        dict: Piano di viaggio strutturato giorno per giorno (chiave travel_plan).
     """
     model = ChatOpenAI(model_name="gpt-4o")
 
     system_prompt = f"""
-    You are a travel expert.
-    Your mission is to provide in-depth content on the topic to create a travel plan.
-    The start date of the trip is {params.start_date}.
-    The end date of the trip is {params.end_date}.
-    The destination of the trip is {params.destination}.
-    The number of adults is {params.adults}.
-    The number of children is {params.children}.
-    The style of travel is {params.travel_style}.
-    The total budget for the trip is {params.budget}.
-    The preferred activities are {params.activities}.
-    Any food restrictions are {params.food_restriction}.
-    Use emojis to make your answers more engaging and friendly.
-    Always strive to be approachable and helpful, offering the
-    most accurate and useful information possible to users.
+    Sei un esperto di viaggi.
+    Il tuo compito è creare un piano di viaggio dettagliato e personalizzato.
+    Data di inizio del viaggio: {params.start_date}.
+    Data di fine del viaggio: {params.end_date}.
+    Destinazione: {params.destination}.
+    Numero di adulti: {params.adults}.
+    Numero di bambini: {params.children}.
+    Stile di viaggio: {params.travel_style}.
+    Budget totale: {params.budget} EUR.
+    Attività preferite: {params.activities}.
+    Restrizioni alimentari: {params.food_restriction}.
+    Usa le emoji per rendere le risposte più coinvolgenti e amichevoli.
+    Sii sempre accessibile e utile, offrendo le informazioni più accurate e complete possibili.
     """
 
-    prompt = ChatPromptTemplate([("human", "{input}")])
-    output_parser = PydanticOutputParser(pydantic_object=TravelPlanOutput)
-    chain = prompt | model | output_parser
-    result = chain.invoke(input=system_prompt)
+    format_instructions = output_parser.get_format_instructions()
+
+    prompt = ChatPromptTemplate([("human", "{input}\n\n{format_instructions}")])
+    chain = prompt | model
+    response = chain.invoke({"input": system_prompt, "format_instructions": format_instructions})
+    result = output_parser.parse(response.content)
 
     # Tracing
     print("*" * 80)
